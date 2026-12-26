@@ -4,7 +4,7 @@ import { useParams } from "react-router-dom";
 import { io } from "socket.io-client";
 import { AuthContext } from "../context/AuthContext";
 import { useWebRTCAudio } from "../hooks/useWebRTCAudio";
-const socket = io("${API_URL}");
+const socket = io(API_URL);
 
 function extractYouTubeId(url) {
   const match = url.match(/(?:v=|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
