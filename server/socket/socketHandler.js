@@ -21,6 +21,10 @@ function setupSocket(io) {
     socket.on('webrtc-ice', ({ roomCode, candidate }) => {
       socket.to(roomCode).emit('webrtc-ice', candidate);
     });
+
+    socket.on('webrtc-stop', (roomCode) => {
+  socket.to(roomCode).emit('webrtc-stop');
+});
   });
 }
 

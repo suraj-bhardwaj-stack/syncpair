@@ -14,6 +14,9 @@ export function useWebRTCAudio(socket, roomCode) {
   const audioRef = useRef(null);
 
   const stopSharing = () => {
+    if (streamRef.current) {
+      socket.emit('webrtc-stop', roomCode);
+    }
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
     pcRef.current?.close();
@@ -60,7 +63,6 @@ export function useWebRTCAudio(socket, roomCode) {
 
       streamRef.current = stream;
       const pc = createPeerConnection();
-      // Sirf audio track peer ko bhejo (video nahi!)
       audioTracks.forEach((track) => {
         pc.addTrack(track, stream);
         track.onended = () => stopSharing();
@@ -98,10 +100,18 @@ export function useWebRTCAudio(socket, roomCode) {
       }
     });
 
+    socket.on('webrtc-stop', () => {
+      if (audioRef.current) audioRef.current.srcObject = null;
+      pcRef.current?.close();
+      pcRef.current = null;
+      setIsReceiving(false);
+    });
+
     return () => {
       socket.off('webrtc-offer');
       socket.off('webrtc-answer');
       socket.off('webrtc-ice');
+      socket.off('webrtc-stop');
       stopSharing();
     };
   }, [socket, roomCode]);
