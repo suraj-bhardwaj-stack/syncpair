@@ -1,0 +1,8 @@
+$kind: http-request
+description: ""
+url: http://localhost:5000/api/rooms/create
+method: POST
+body:
+  type: json
+  content: '{"name":"Late Night Vibes"}'
+order: 2000
