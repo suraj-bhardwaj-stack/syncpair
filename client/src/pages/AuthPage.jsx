@@ -162,31 +162,6 @@ function AuthPage() {
             </div>
           </div>
 
-          {/* Remember & Forgot Password */}
-          {isLogin && (
-            <div className="flex items-center
-              justify-between gap-2 text-sm">
-
-              <label className="flex items-center gap-2
-                text-slate-500 cursor-pointer">
-
-                <input
-                  type="checkbox"
-                  className="w-4 h-4 accent-indigo-600"
-                />
-
-                Remember me
-              </label>
-
-              <button
-                type="button"
-                className="text-indigo-600 font-medium
-                  hover:text-indigo-800 cursor-pointer">
-                Forgot password?
-              </button>
-
-            </div>
-          )}
             {error && <p className="text-sm text-red-600">{error}</p>}
             {loading && <WakeUpNotice text="Connecting..." />}
           {/* Submit Button */}
