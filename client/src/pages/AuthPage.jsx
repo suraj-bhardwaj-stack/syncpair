@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { AuthContext } from "../context/AuthContext";
 import { useNavigate } from "react-router-dom";
+import WakeUpNotice from "../components/WakeUpNotice";
 
 function AuthPage() {
   const [isLogin, setIsLogin] = useState(true);
@@ -187,6 +188,7 @@ function AuthPage() {
             </div>
           )}
             {error && <p className="text-sm text-red-600">{error}</p>}
+            {loading && <WakeUpNotice text="Connecting..." />}
           {/* Submit Button */}
           <button
             type="submit"

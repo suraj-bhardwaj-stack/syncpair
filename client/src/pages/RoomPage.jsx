@@ -4,6 +4,7 @@ import { io } from "socket.io-client";
 import { API_URL } from "../config";
 import { AuthContext } from "../context/AuthContext";
 import { useWebRTCAudio } from "../hooks/useWebRTCAudio";
+import WakeUpNotice from "../components/WakeUpNotice";
 
 const socket = io(API_URL, { autoConnect: false });
 
@@ -256,7 +257,7 @@ export default function RoomPage() {
     <div className="min-h-screen bg-slate-950 text-slate-100">
       <header className="border-b border-slate-800 bg-slate-900 px-6 py-4 flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <h1 className="text-xl font-bold capitalize">{room?.name || "Music Room"}</h1>
+          <h1 className="text-xl font-bold capitalize">{room?.name || (error ? "Music Room" : "Loading room...")}</h1>
           <span className="px-3 py-1 rounded-full bg-indigo-600/20 text-indigo-400 text-xs font-mono">
             Code: {roomCode}
           </span>
@@ -278,7 +279,11 @@ export default function RoomPage() {
             </div>
           ) : (
             <div className="aspect-video rounded-2xl border border-slate-800 bg-slate-900 flex items-center justify-center text-slate-400">
-              Paste a YouTube link on the right to start listening together!
+              {room || error ? (
+                "Paste a YouTube link on the right to start listening together!"
+              ) : (
+                <WakeUpNotice text="Loading room..." color="text-slate-300" />
+              )}
             </div>
           )}
 

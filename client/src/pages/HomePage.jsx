@@ -2,6 +2,7 @@ import { useContext, useState } from "react";
 import { AuthContext } from "../context/AuthContext";
 import { useNavigate } from "react-router-dom";
 import { API_URL } from "../config";
+import WakeUpNotice from "../components/WakeUpNotice";
 
 export default function HomePage() {
   const { user , token , logout } = useContext(AuthContext);
@@ -156,6 +157,8 @@ export default function HomePage() {
     </form>
 
     </div>
+
+  {loading && <div className="mt-6"><WakeUpNotice text="Opening room..." /></div>}
     </div>
 
     </>
