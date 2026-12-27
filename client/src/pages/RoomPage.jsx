@@ -1,10 +1,11 @@
-import { API_URL } from "../config";
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { io } from "socket.io-client";
+import { API_URL } from "../config";
 import { AuthContext } from "../context/AuthContext";
 import { useWebRTCAudio } from "../hooks/useWebRTCAudio";
-const socket = io(API_URL);
+
+const socket = io(API_URL, { autoConnect: false });
 
 function extractYouTubeId(url) {
   const match = url.match(/(?:v=|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
@@ -19,10 +20,14 @@ export default function RoomPage() {
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState("");
   const [currentVideo, setCurrentVideo] = useState("");
- const { token } = useContext(AuthContext);
+
+  const { token } = useContext(AuthContext);
   const { roomCode } = useParams();
   const { isSharing, isReceiving, audioError, audioRef, startSharing, stopSharing } =
     useWebRTCAudio(socket, roomCode);
+
+  const playerRef = useRef(null);
+  const playerContainerRef = useRef(null);
 
   const callRoom = async () => {
     const res = await fetch(`${API_URL}/api/rooms/${roomCode}`, {
@@ -35,6 +40,33 @@ export default function RoomPage() {
       setCurrentVideo(extractYouTubeId(data.queue[0].youtubeUrl) || "");
     }
   };
+
+  // Load & sync YouTube IFrame Player API (no restart on pause/play!)
+  useEffect(() => {
+    if (!currentVideo) return;
+
+    const initPlayer = () => {
+      if (playerRef.current) {
+        playerRef.current.loadVideoById(currentVideo);
+        return;
+      }
+      playerRef.current = new window.YT.Player(playerContainerRef.current, {
+        videoId: currentVideo,
+        playerVars: { autoplay: isPlaying ? 1 : 0 },
+      });
+    };
+
+    if (window.YT && window.YT.Player) {
+      initPlayer();
+    } else {
+      if (!document.querySelector('script[src="https://www.youtube.com/iframe_api"]')) {
+        const tag = document.createElement("script");
+        tag.src = "https://www.youtube.com/iframe_api";
+        document.body.appendChild(tag);
+      }
+      window.onYouTubeIframeAPIReady = initPlayer;
+    }
+  }, [currentVideo]);
 
   const handleAddSong = async (e) => {
     e.preventDefault();
@@ -66,8 +98,14 @@ export default function RoomPage() {
 
   const handleTogglePlay = () => {
     const next = !isPlaying;
+    const currentTime = playerRef.current?.getCurrentTime?.() || 0;
+    if (next) {
+      playerRef.current?.playVideo?.();
+    } else {
+      playerRef.current?.pauseVideo?.();
+    }
     setIsPlaying(next);
-    socket.emit("sync-play", { roomCode, isPlaying: next, currentTime: 0 });
+    socket.emit("sync-play", { roomCode, isPlaying: next, currentTime });
   };
 
   const handleCopyLink = () => {
@@ -87,6 +125,8 @@ export default function RoomPage() {
 
   useEffect(() => {
     callRoom();
+    socket.auth = { token };
+    socket.connect();
     socket.emit("join-room", roomCode);
 
     socket.on("receive-video", (url) => {
@@ -97,13 +137,27 @@ export default function RoomPage() {
       }
     });
 
-    socket.on("receive-play", ({ isPlaying }) => setIsPlaying(isPlaying));
+    socket.on("receive-play", ({ isPlaying: remotePlaying, currentTime }) => {
+      setIsPlaying(remotePlaying);
+      if (playerRef.current) {
+        const localTime = playerRef.current.getCurrentTime?.() || 0;
+        if (Math.abs(localTime - currentTime) > 1.5) {
+          playerRef.current.seekTo?.(currentTime, true);
+        }
+        if (remotePlaying) {
+          playerRef.current.playVideo?.();
+        } else {
+          playerRef.current.pauseVideo?.();
+        }
+      }
+    });
 
     return () => {
       socket.off("receive-video");
       socket.off("receive-play");
+      socket.disconnect();
     };
-  }, [roomCode]);
+  }, [roomCode, token]);
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
@@ -126,13 +180,9 @@ export default function RoomPage() {
         {/* Player */}
         <div className="lg:col-span-2 space-y-4">
           {currentVideo ? (
-            <iframe
-              className="w-full aspect-video rounded-2xl border border-slate-800"
-              src={`https://www.youtube.com/embed/${currentVideo}?autoplay=${isPlaying ? 1 : 0}`}
-              allow="autoplay; encrypted-media"
-              allowFullScreen
-              title="SyncPair Player"
-            />
+            <div className="w-full aspect-video rounded-2xl border border-slate-800 overflow-hidden bg-black">
+              <div ref={playerContainerRef} className="w-full h-full" />
+            </div>
           ) : (
             <div className="aspect-video rounded-2xl border border-slate-800 bg-slate-900 flex items-center justify-center text-slate-400">
               Paste a YouTube link on the right to start listening together!
@@ -191,26 +241,29 @@ export default function RoomPage() {
           </div>
         </div>
       </main>
-      <div className="bg-indigo-950/50 border border-indigo-500/30 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4">
-  <div>
-    <p className="font-semibold text-indigo-300">
-      {isSharing ? "Broadcasting Audio Live 🔊" : isReceiving ? "Listening to Friend's Audio 🎧" : "Virtual Bluetooth Mode"}
-    </p>
-    <p className="text-xs text-slate-400">
-      Share any YouTube, Spotify, or browser tab audio — no video call!
-    </p>
-    {audioError && <p className="text-xs text-red-400 mt-1">{audioError}</p>}
-  </div>
-  <button
-    onClick={isSharing ? stopSharing : startSharing}
-    className={`px-4 py-2.5 rounded-xl text-sm font-semibold cursor-pointer ${
-      isSharing ? "bg-red-600 hover:bg-red-500" : "bg-indigo-600 hover:bg-indigo-500"
-    }`}
-  >
-    {isSharing ? "Stop Sharing" : "Start Virtual Bluetooth 🎧"}
-  </button>
-  <audio ref={audioRef} autoPlay controls className={isReceiving ? "h-9" : "hidden"} />
-</div>
+
+      <div className="max-w-6xl mx-auto px-6 pb-8">
+        <div className="bg-indigo-950/50 border border-indigo-500/30 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <p className="font-semibold text-indigo-300">
+              {isSharing ? "Broadcasting Audio Live 🔊" : isReceiving ? "Listening to Friend's Audio 🎧" : "Virtual Bluetooth Mode"}
+            </p>
+            <p className="text-xs text-slate-400">
+              Share any YouTube, Spotify, or browser tab audio — no video call!
+            </p>
+            {audioError && <p className="text-xs text-red-400 mt-1">{audioError}</p>}
+          </div>
+          <button
+            onClick={isSharing ? stopSharing : startSharing}
+            className={`px-4 py-2.5 rounded-xl text-sm font-semibold cursor-pointer ${
+              isSharing ? "bg-red-600 hover:bg-red-500" : "bg-indigo-600 hover:bg-indigo-500"
+            }`}
+          >
+            {isSharing ? "Stop Sharing" : "Start Virtual Bluetooth 🎧"}
+          </button>
+          <audio ref={audioRef} autoPlay controls className={isReceiving ? "h-9" : "hidden"} />
+        </div>
+      </div>
     </div>
   );
 }

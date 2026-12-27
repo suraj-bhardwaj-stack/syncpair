@@ -1,4 +1,21 @@
+const jwt = require('jsonwebtoken');
+
 function setupSocket(io) {
+  // Bina valid JWT token ke koi Socket connect nahi kar payega
+  io.use((socket, next) => {
+    const token = socket.handshake.auth?.token;
+    if (!token) {
+      return next(new Error('Unauthorized: No token'));
+    }
+    try {
+      const decoded = jwt.verify(token, process.env.JWT_SECRET);
+      socket.userId = decoded.id;
+      next();
+    } catch {
+      return next(new Error('Unauthorized: Invalid token'));
+    }
+  });
+
   io.on('connection', (socket) => {
     socket.on('join-room', (roomCode) => socket.join(roomCode));
 
@@ -23,8 +40,8 @@ function setupSocket(io) {
     });
 
     socket.on('webrtc-stop', (roomCode) => {
-  socket.to(roomCode).emit('webrtc-stop');
-});
+      socket.to(roomCode).emit('webrtc-stop');
+    });
   });
 }
 
