@@ -11,28 +11,38 @@ export default function HomePage() {
   const [loading , setLoading] = useState(false)
   const navigate = useNavigate()
 
-  const handleCreateRoom = async (e)=>{
-        e.preventDefault()
-        const res = await fetch(`${API_URL}/api/rooms/create` , {method : "POST" , headers : {"Content-Type": "application/json" ,  Authorization: `Bearer ${token}`} , body: JSON.stringify({ name: roomName })})
-        const data = await res.json()
-        if(!res.ok){
-           return setError(data.message)
-        }
-        navigate(`/room/${data.roomCode}`)
+  // Shared by create and join: calls the API, then opens the room
+  const openRoom = async (path, options = {}) => {
+    setLoading(true)
+    setError("")
+    try {
+      const res = await fetch(`${API_URL}/api/rooms/${path}`, {
+        ...options,
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      })
+      const data = await res.json()
+      if (!res.ok) return setError(data.message || "Room not found")
+      navigate(`/room/${data.roomCode}`)
+    } catch {
+      setError("Could not reach the server. Please try again.")
+    } finally {
+      setLoading(false)
+    }
   }
 
-   const handleJoinRoom = async (e)=>{
-        e.preventDefault()
-        const cleanCode  = code.trim().toUpperCase()
-        const res = await fetch(`${API_URL}/api/rooms/${cleanCode}` , {method : "GET" , headers : {"Content-Type": "application/json" ,  Authorization: `Bearer ${token}`}})
-        const data = await res.json()
-        if(!res.ok){
-          return  setError(data.message || "Room is not Found")
-        }
-        navigate(`/room/${data.roomCode}`)
-
-
+  const handleCreateRoom = (e) => {
+    e.preventDefault()
+    if (!roomName.trim()) return setError("Please enter a room name")
+    openRoom("create", { method: "POST", body: JSON.stringify({ name: roomName }) })
   }
+
+  const handleJoinRoom = (e) => {
+    e.preventDefault()
+    const cleanCode = code.trim().toUpperCase()
+    if (!cleanCode) return setError("Please enter a room code")
+    openRoom(cleanCode)
+  }
+
   return (
     <>
    <header className="w-full bg-white shadow-sm border-b border-slate-200">
@@ -87,7 +97,8 @@ export default function HomePage() {
 
       <button
         type="submit"
-        className="w-full mt-5 py-3 rounded-xl
+        disabled={loading}
+        className="disabled:opacity-60 w-full mt-5 py-3 rounded-xl
           bg-indigo-600 text-white font-semibold
           hover:bg-indigo-700 active:scale-[0.98]
           transition-all duration-200 cursor-pointer"
@@ -132,7 +143,8 @@ export default function HomePage() {
 
       <button
         type="submit"
-        className="w-full mt-5 py-3 rounded-xl border
+        disabled={loading}
+        className="disabled:opacity-60 w-full mt-5 py-3 rounded-xl border
           border-indigo-600 text-indigo-600 font-semibold
           hover:bg-indigo-600 hover:text-white
           active:scale-[0.98] transition-all

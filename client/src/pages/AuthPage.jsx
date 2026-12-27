@@ -6,7 +6,6 @@ import {
   User,
   LockKeyhole,
   ArrowRight,
-  Contact,
 } from "lucide-react";
 import { AuthContext } from "../context/AuthContext";
 import { useNavigate } from "react-router-dom";
@@ -191,14 +190,15 @@ function AuthPage() {
           {/* Submit Button */}
           <button
             type="submit"
-            className="w-full h-12 flex items-center
+            disabled={loading}
+            className="w-full h-12 flex items-center disabled:opacity-60
               justify-center gap-2 rounded-xl
               bg-indigo-600 text-white font-semibold
               hover:bg-indigo-700 active:scale-[0.98]
               shadow-lg shadow-indigo-200
               transition-all duration-200 cursor-pointer">
 
-            {isLogin ? "Sign in" : "Create account"}
+            {loading ? "Please wait..." : isLogin ? "Sign in" : "Create account"}
 
             <ArrowRight size={18} />
           </button>

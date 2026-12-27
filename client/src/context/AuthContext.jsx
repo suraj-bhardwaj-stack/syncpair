@@ -1,5 +1,6 @@
 import {createContext , useState} from 'react'
 
+// eslint-disable-next-line react-refresh/only-export-components -- context and provider stay together
 export const AuthContext = createContext(null)
 
 export  function AuthProvider({children}){

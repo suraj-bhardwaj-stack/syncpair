@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { io } from "socket.io-client";
 import { API_URL } from "../config";
@@ -7,9 +7,24 @@ import { useWebRTCAudio } from "../hooks/useWebRTCAudio";
 
 const socket = io(API_URL, { autoConnect: false });
 
+function connectSocket(token) {
+  socket.auth = { token };
+  socket.connect();
+}
+
 function extractYouTubeId(url) {
   const match = url.match(/(?:v=|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
   return match ? match[1] : null;
+}
+
+function loadYouTubeApi(onLoad) {
+  if (window.YT?.Player) return onLoad();
+  if (!document.querySelector('script[src="https://www.youtube.com/iframe_api"]')) {
+    const tag = document.createElement("script");
+    tag.src = "https://www.youtube.com/iframe_api";
+    document.body.appendChild(tag);
+  }
+  window.onYouTubeIframeAPIReady = onLoad;
 }
 
 export default function RoomPage() {
@@ -22,51 +37,74 @@ export default function RoomPage() {
   const [currentVideo, setCurrentVideo] = useState("");
 
   const { token } = useContext(AuthContext);
-  const { roomCode } = useParams();
+  const roomCode = useParams().roomCode.toUpperCase();
   const { isSharing, isReceiving, audioError, audioRef, startSharing, stopSharing } =
     useWebRTCAudio(socket, roomCode);
 
   const playerRef = useRef(null);
   const playerContainerRef = useRef(null);
+  const latestVideoRef = useRef("");
+  // Same value as isPlaying, but readable inside player and socket callbacks
+  const isPlayingRef = useRef(false);
+  // Position to start from when joining a room that is already playing
+  const startAtRef = useRef(0);
 
-  const callRoom = async () => {
-    const res = await fetch(`${API_URL}/api/rooms/${roomCode}`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    const data = await res.json();
-    if (!res.ok) return setError(data.message);
-    setRoom(data);
-    if (data.queue?.length > 0) {
-      setCurrentVideo(extractYouTubeId(data.queue[0].youtubeUrl) || "");
-    }
-  };
+  const updatePlaying = useCallback((value) => {
+    isPlayingRef.current = value;
+    setIsPlaying(value);
+  }, []);
+
+  const playFromStart = useCallback((id) => {
+    startAtRef.current = 0;
+    setCurrentVideo(id);
+    updatePlaying(true);
+  }, [updatePlaying]);
 
   // Load & sync YouTube IFrame Player API (no restart on pause/play!)
   useEffect(() => {
     if (!currentVideo) return;
+    latestVideoRef.current = currentVideo;
+
+    // Show the latest video at the right time, playing or paused like the room
+    const showLatestVideo = (player) => {
+      const startAt = startAtRef.current;
+      startAtRef.current = 0;
+      if (isPlayingRef.current) {
+        player.loadVideoById(latestVideoRef.current, startAt);
+      } else {
+        player.cueVideoById(latestVideoRef.current, startAt);
+      }
+    };
 
     const initPlayer = () => {
       if (playerRef.current) {
-        playerRef.current.loadVideoById(currentVideo);
+        // Still loading? Then onReady below picks up the latest video
+        if (playerRef.current.loadVideoById) showLatestVideo(playerRef.current);
         return;
       }
       playerRef.current = new window.YT.Player(playerContainerRef.current, {
         videoId: currentVideo,
-        playerVars: { autoplay: isPlaying ? 1 : 0 },
+        events: {
+          onReady: (e) => showLatestVideo(e.target),
+          // Keep the room in sync when someone uses YouTube's own play/pause button
+          onStateChange: (e) => {
+            const { PLAYING, PAUSED } = window.YT.PlayerState;
+            if (e.data !== PLAYING && e.data !== PAUSED) return;
+            const playing = e.data === PLAYING;
+            if (playing === isPlayingRef.current) return;
+            updatePlaying(playing);
+            socket.emit("sync-play", {
+              roomCode,
+              isPlaying: playing,
+              currentTime: e.target.getCurrentTime(),
+            });
+          },
+        },
       });
     };
 
-    if (window.YT && window.YT.Player) {
-      initPlayer();
-    } else {
-      if (!document.querySelector('script[src="https://www.youtube.com/iframe_api"]')) {
-        const tag = document.createElement("script");
-        tag.src = "https://www.youtube.com/iframe_api";
-        document.body.appendChild(tag);
-      }
-      window.onYouTubeIframeAPIReady = initPlayer;
-    }
-  }, [currentVideo]);
+    loadYouTubeApi(initPlayer);
+  }, [currentVideo, roomCode, updatePlaying]);
 
   const handleAddSong = async (e) => {
     e.preventDefault();
@@ -86,11 +124,11 @@ export default function RoomPage() {
     if (!res.ok) return setError(updatedQueue.message || "Failed to add song");
 
     setRoom((prev) => ({ ...prev, queue: updatedQueue }));
+    socket.emit("sync-queue", { roomCode, queue: updatedQueue });
     socket.emit("sync-video", { roomCode, youtubeUrl });
     const id = extractYouTubeId(youtubeUrl);
     if (id) {
-      setCurrentVideo(id);
-      setIsPlaying(true);
+      playFromStart(id);
     }
     setSongTitle("");
     setYoutubeUrl("");
@@ -99,12 +137,12 @@ export default function RoomPage() {
   const handleTogglePlay = () => {
     const next = !isPlaying;
     const currentTime = playerRef.current?.getCurrentTime?.() || 0;
+    updatePlaying(next);
     if (next) {
       playerRef.current?.playVideo?.();
     } else {
       playerRef.current?.pauseVideo?.();
     }
-    setIsPlaying(next);
     socket.emit("sync-play", { roomCode, isPlaying: next, currentTime });
   };
 
@@ -117,47 +155,102 @@ export default function RoomPage() {
   const handlePlayFromQueue = (url) => {
     const id = extractYouTubeId(url);
     if (id) {
-      setCurrentVideo(id);
-      setIsPlaying(true);
+      playFromStart(id);
       socket.emit("sync-video", { roomCode, youtubeUrl: url });
     }
   };
 
   useEffect(() => {
-    callRoom();
-    socket.auth = { token };
-    socket.connect();
-    socket.emit("join-room", roomCode);
+    const loadRoom = async () => {
+      try {
+        const res = await fetch(`${API_URL}/api/rooms/${roomCode}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const data = await res.json();
+        if (!res.ok) return setError(data.message);
+        setRoom(data);
+        // Do not replace the video if the room already told us what is playing
+        if (data.queue?.length > 0 && !latestVideoRef.current) {
+          setCurrentVideo(extractYouTubeId(data.queue[0].youtubeUrl) || "");
+        }
+      } catch {
+        setError("Could not reach the server. Please try again.");
+      }
+    };
+    loadRoom();
+
+    // "connect" also fires after every reconnect, so the room is joined again
+    const joinRoom = () => socket.emit("join-room", roomCode);
+    const showSocketError = (err) => setError(err.message);
+    socket.on("connect", joinRoom);
+    socket.on("connect_error", showSocketError);
+    connectSocket(token);
 
     socket.on("receive-video", (url) => {
       const id = extractYouTubeId(url);
       if (id) {
-        setCurrentVideo(id);
-        setIsPlaying(true);
+        playFromStart(id);
       }
+    });
+
+    socket.on("receive-queue", (queue) => setRoom((prev) => prev && { ...prev, queue }));
+
+    // A new member joined: tell them what is playing right now
+    socket.on("request-state", (memberId) => {
+      if (!latestVideoRef.current) return;
+      socket.emit("send-state", {
+        roomCode,
+        memberId,
+        videoId: latestVideoRef.current,
+        isPlaying: isPlayingRef.current,
+        currentTime: playerRef.current?.getCurrentTime?.() || 0,
+      });
+    });
+
+    // Match the play state and time of another member
+    const followRoom = (remotePlaying, currentTime) => {
+      updatePlaying(remotePlaying);
+      const player = playerRef.current;
+      if (!player?.seekTo) {
+        startAtRef.current = currentTime; // used once the player is ready
+        return;
+      }
+      if (Math.abs(player.getCurrentTime() - currentTime) > 1.5) {
+        player.seekTo(currentTime, true);
+      }
+      if (remotePlaying) {
+        player.playVideo();
+      } else {
+        player.pauseVideo();
+      }
+    };
+
+    socket.on("receive-state", ({ videoId, isPlaying: remotePlaying, currentTime }) => {
+      if (videoId === latestVideoRef.current) {
+        followRoom(remotePlaying, currentTime);
+        return;
+      }
+      updatePlaying(remotePlaying);
+      startAtRef.current = currentTime;
+      latestVideoRef.current = videoId;
+      setCurrentVideo(videoId);
     });
 
     socket.on("receive-play", ({ isPlaying: remotePlaying, currentTime }) => {
-      setIsPlaying(remotePlaying);
-      if (playerRef.current) {
-        const localTime = playerRef.current.getCurrentTime?.() || 0;
-        if (Math.abs(localTime - currentTime) > 1.5) {
-          playerRef.current.seekTo?.(currentTime, true);
-        }
-        if (remotePlaying) {
-          playerRef.current.playVideo?.();
-        } else {
-          playerRef.current.pauseVideo?.();
-        }
-      }
+      followRoom(remotePlaying, currentTime);
     });
 
     return () => {
+      socket.off("connect", joinRoom);
+      socket.off("connect_error", showSocketError);
       socket.off("receive-video");
+      socket.off("receive-queue");
       socket.off("receive-play");
+      socket.off("request-state");
+      socket.off("receive-state");
       socket.disconnect();
     };
-  }, [roomCode, token]);
+  }, [roomCode, token, playFromStart, updatePlaying]);
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
